@@ -187,36 +187,17 @@ if not _scheduler_started.is_set():
     threading.Thread(target=_background_scheduler, daemon=True).start()
 
 # ── Image loading ─────────────────────────────────────────────────
-@st.cache_data
-def load_img_b64(path: str, max_width: int = 1400, quality: int = 68) -> str:
-    try:
-        from PIL import Image
-        img = Image.open(path)
-        if img.mode in ("RGBA", "P", "LA"):
-            img = img.convert("RGB")
-        if img.width > max_width:
-            ratio = max_width / img.width
-            img = img.resize((max_width, int(img.height * ratio)), Image.LANCZOS)
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=quality, optimize=True)
-        return base64.b64encode(buf.getvalue()).decode()
-    except Exception as e:
-        print(f"[IMG] {path}: {e}", flush=True)
-        return ""
+# Images are compressed once per server process (assets.py) and referenced as
+# short /media/ URLs, so visitors share one copy instead of each session
+# holding its own base64 strings. See assets.py for why this matters.
+from assets import image_url, media_url, once as _asset_once
 
-PUGSON_B64           = load_img_b64("static/pugson.png",             max_width=220,  quality=90)
-BG_DAY_CITY_B64      = load_img_b64("static/bg_day_city.png",       max_width=1600, quality=70)
-BG_CITY_B64          = load_img_b64("static/bg_city.png",           max_width=1600, quality=65)
-NEWSPAPER_B64        = load_img_b64("static/newspaper_bg.png",      max_width=1200, quality=65)
-CASE_FOLDER_DARK_B64 = load_img_b64("static/case_folders_dark.png", max_width=300,  quality=85)
-CASE_FOLDER_LIGHT_B64= load_img_b64("static/case_folders_light.png",max_width=300,  quality=85)
-RADAR_BG_B64         = load_img_b64("static/radar_bg.jpg",          max_width=600,  quality=75)
-RADAR_MAP_B64        = load_img_b64("static/alien.png",            max_width=800,  quality=82)
-STRANGE_BG_B64       = load_img_b64("static/getme.png",            max_width=1200, quality=82)
-HUD_BG_B64           = load_img_b64("static/hud_bg.jpg",            max_width=800,  quality=72)
-BG_BODY_B64          = load_img_b64("static/bg_body.jpg",           max_width=1600, quality=70)
-ASPHALT_BG_B64       = load_img_b64("static/asphalt_bg.png",        max_width=900,  quality=68)
-CITYMAP_BG_B64       = load_img_b64("static/bg_citymap.png",        max_width=1800, quality=72)
+PUGSON_URL      = image_url("static/pugson.png",        max_width=220,  quality=90)
+BG_DAY_CITY_URL = image_url("static/bg_day_city.png",   max_width=1600, quality=70)
+NEWSPAPER_URL   = image_url("static/newspaper_bg.png",  max_width=1200, quality=65)
+STRANGE_BG_URL  = image_url("static/getme.png",         max_width=1200, quality=82)
+ASPHALT_BG_URL  = image_url("static/asphalt_bg.png",    max_width=900,  quality=68)
+CITYMAP_BG_URL  = image_url("static/bg_citymap.png",    max_width=1800, quality=72)
 
 # ── Old-city-map blueprint texture (drawn in code; faint, theme-matched lines) ──
 def _build_old_city_map_svg() -> str:
@@ -272,7 +253,9 @@ def _build_old_city_map_svg() -> str:
     p.append("</svg>")
     return "".join(p)
 
-OLD_CITY_MAP_B64 = base64.b64encode(_build_old_city_map_svg().encode("utf-8")).decode("ascii")
+# Deterministic (seeded) SVG — build once per process, serve as a /media/ URL.
+OLD_CITY_MAP_URL = media_url(_asset_once("old_city_map_svg", lambda: _build_old_city_map_svg().encode("utf-8")),
+                             "image/svg+xml", "old_city_map.svg")
 
 # ── Page config ───────────────────────────────────────────────────
 st.set_page_config(
@@ -342,8 +325,8 @@ def _rate_ok(cost=1):
 theme = st.session_state.theme
 
 # ── Body background texture injection ────────────────────────────
-_SITE_BG_B64 = CITYMAP_BG_B64 or BG_BODY_B64
-if _SITE_BG_B64:
+_SITE_BG_URL = CITYMAP_BG_URL or image_url("static/bg_body.jpg", max_width=1600, quality=70)
+if _SITE_BG_URL:
     st.markdown(f"""
     <style id="noize-site-backdrop">
     .stApp {{
@@ -358,7 +341,7 @@ if _SITE_BG_B64:
       inset: 0;
       z-index: 0;
       pointer-events: none;
-      background-image: url('data:image/jpeg;base64,{_SITE_BG_B64}');
+      background-image: url('{_SITE_BG_URL}');
       background-size: cover;
       background-position: center;
       background-repeat: no-repeat;
@@ -1170,10 +1153,10 @@ def render_classified_dossier(signals):
         except Exception:
             return ""
 
-    bg = STRANGE_BG_B64  # getme.png — classified radar backdrop (bigfoot + alien)
+    bg = STRANGE_BG_URL  # getme.png — classified radar backdrop (bigfoot + alien)
     stage_bg = (
         "linear-gradient(rgba(6,9,5,0.86),rgba(5,8,4,0.93)),"
-        f"url('data:image/jpeg;base64,{bg}')"
+        f"url('{bg}')"
         if bg else "linear-gradient(180deg,#0a0f08,#070b05)"
     )
 
@@ -1672,7 +1655,7 @@ with st.container(key="noizeticker"):
     )
 
 with st.container(key="noizetopnav"):
-    pugson_src = f"data:image/jpeg;base64,{PUGSON_B64}" if PUGSON_B64 else ""
+    pugson_src = PUGSON_URL
     _sb_lime   = "#2a5200" if theme == "day" else "#A3FF12"
     _sb_img_bd = "rgba(42,82,0,0.35)" if theme == "day" else "rgba(163,255,18,0.30)"
     _sb_glow   = "none" if theme == "day" else f"0 0 6px {_sb_lime}"
@@ -1784,14 +1767,14 @@ active_nav      = st.session_state.active_nav
 
 # Hero background — day uses golden city, night uses dark city
 if theme == "night":
-    hero_b64 = BG_DAY_CITY_B64
+    hero_url = BG_DAY_CITY_URL
     hero_overlay = "linear-gradient(to right,rgba(7,9,13,0.97) 0%,rgba(7,9,13,0.90) 38%,rgba(7,9,13,0.60) 65%,rgba(7,9,13,0.18) 100%)"
 else:
-    hero_b64 = BG_DAY_CITY_B64
+    hero_url = BG_DAY_CITY_URL
     hero_overlay = "linear-gradient(to right,rgba(15,22,45,0.88) 0%,rgba(15,22,45,0.60) 50%,rgba(15,22,45,0.15) 100%)"
 
-bg_style = (f"background-image:url('data:image/jpeg;base64,{hero_b64}');background-size:cover;background-position:65% 20%;"
-            if hero_b64 else "background:var(--surface-alt);")
+bg_style = (f"background-image:url('{hero_url}');background-size:cover;background-position:65% 20%;"
+            if hero_url else "background:var(--surface-alt);")
 
 # Trend chips
 _chip_data = get_latest_hashtags(platform=active_platform)[:5] if active_platform else []
@@ -1839,14 +1822,14 @@ _bottom_fade_color = "7,11,16" if theme == "night" else "26,37,56"
 
 _hero_img_style = (
     f"position:relative;z-index:2;"
-    f"background-image:{hero_overlay},url('data:image/jpeg;base64,{hero_b64}');"
+    f"background-image:{hero_overlay},url('{hero_url}');"
     "background-size:cover;background-position:65% center;"
-) if hero_b64 else "position:relative;z-index:2;"
+) if hero_url else "position:relative;z-index:2;"
 
 _briefing_panel_bg = (
-    f"background-image:{hero_overlay},url('data:image/jpeg;base64,{hero_b64}');"
+    f"background-image:{hero_overlay},url('{hero_url}');"
     "background-size:cover;background-position:right center;"
-) if hero_b64 else None
+) if hero_url else None
 
 # ── MOBILE-ONLY LAYOUT REORDER ────────────────────────────────────
 # On desktop the page is a 7/3 two-column split (main | right rail). Below
@@ -1898,9 +1881,9 @@ with main_col:
     # The image is set as the wrapper's background so the real Streamlit
     # widgets render as its children, ON TOP of the image (old look).
     _hero_bg_css = (
-        f"background-image:{hero_overlay},url('data:image/jpeg;base64,{hero_b64}');"
+        f"background-image:{hero_overlay},url('{hero_url}');"
         "background-size:cover;background-position:65% center;"
-    ) if hero_b64 else "background:var(--surface-alt);"
+    ) if hero_url else "background:var(--surface-alt);"
     st.markdown(
         f"<style>.st-key-herowrap{{{_hero_bg_css}"
         "border-radius:14px;padding:20px 26px 18px 26px;"
@@ -2034,7 +2017,7 @@ with main_col:
         # framed panel: cracked-asphalt photo under a heavy dark theme-tinted overlay (subtle), faint lime glow
         _src_css += (".st-key-srcpanel{"
                      "background-image:linear-gradient(155deg,rgba(8,11,6,0.90),rgba(8,11,6,0.84) 45%,rgba(12,20,4,0.88)),"
-                     "url('data:image/jpeg;base64," + ASPHALT_BG_B64 + "')!important;"
+                     "url('" + ASPHALT_BG_URL + "')!important;"
                      "background-size:cover!important;background-position:center 35%!important;"
                      "border:1px solid rgba(163,255,18,0.32);"
                      "border-radius:14px;padding:12px 14px 13px;margin-bottom:9px;"
@@ -2176,7 +2159,7 @@ with main_col:
                     "background-color:#070b05;"
                     "background-image:"
                     "radial-gradient(ellipse at 50% 0%,rgba(10,16,5,0.62),rgba(7,11,5,0.90) 72%),"
-                    "url('data:image/svg+xml;base64," + OLD_CITY_MAP_B64 + "');"
+                    "url('" + OLD_CITY_MAP_URL + "');"
                     "background-size:cover,140%;"
                     "background-position:center,center;"
                     "box-shadow:inset 0 0 70px rgba(0,0,0,0.55)}"
@@ -2240,7 +2223,7 @@ with main_col:
             render_signal_guide()
 
             # Quote banner with newspaper bg
-            np_src = f"data:image/jpeg;base64,{NEWSPAPER_B64}" if NEWSPAPER_B64 else ""
+            np_src = NEWSPAPER_URL
             if np_src:
                 st.markdown(
                     f'<div style="display:flex;align-items:stretch;border-radius:16px;overflow:hidden;margin:8px 0 4px;min-height:130px;border:1px solid rgba(163,255,18,0.16)">'
@@ -2320,7 +2303,7 @@ with main_col:
             st.session_state.active_nav = "HOME"
             st.rerun()
         # Newspaper hero banner
-        np_src = f"data:image/jpeg;base64,{NEWSPAPER_B64}" if NEWSPAPER_B64 else ""
+        np_src = NEWSPAPER_URL
         date_str = datetime.now().strftime("%B %d, %Y").upper()
         if np_src:
             st.markdown(
