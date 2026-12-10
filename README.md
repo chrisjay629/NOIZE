@@ -86,7 +86,7 @@ Every blueprint ships with copy-paste prompts you drop straight into your AI too
 ## Tech stack
 
 - **Python 3.9+** · **Streamlit** (UI) · **Plotly** (charts)
-- **OpenAI API** — `gpt-4o-mini` (Dossiers, Blueprints, Strange Signals text) + `gpt-image-1-mini` (case-file art)
+- **OpenAI API** — `gpt-4o-mini` (Dossiers, Blueprints, Strange Signals text) + `gpt-image-2` (case-file art)
 - **Google News RSS · YouTube Data API v3 · Reddit · Google Trends** — live data
 - **SQLite** — zero-setup storage + velocity history
 - **requests / ElementTree** — fetching & parsing

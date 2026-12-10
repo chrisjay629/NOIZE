@@ -797,7 +797,7 @@ def _generate_case_image(signal):
     )
     try:
         resp = client.images.generate(
-            model="gpt-image-1-mini", prompt=prompt, size="1024x1024",
+            model="gpt-image-2", prompt=prompt, size="1024x1024",
             quality="low", n=1,
         )
         d = resp.data[0]
