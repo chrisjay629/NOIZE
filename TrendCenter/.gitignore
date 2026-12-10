@@ -2,6 +2,7 @@
 
 # Local runtime artifacts — never commit
 strange_cache.json
+strange_seen.json
 trending_cache.json
 trends.db
 hashtags.json

@@ -726,14 +726,39 @@ def _gpt_strange_signals_fallback(limit=5):
     return signals
 
 
+import threading as _threading
+_STRANGE_LOCK = _threading.Lock()
+_STRANGE_LAST = {"at": 0.0, "signals": None}
+
+
 def generate_strange_signals(limit=5):
+    """Serialised wrapper: if the background prewarm and a visitor's page load
+    ask at the same moment, the second caller waits and reuses the first
+    caller's fresh drop instead of paying for a duplicate run."""
+    import time
+    asked_at = time.time()
+    with _STRANGE_LOCK:
+        if _STRANGE_LAST["signals"] and _STRANGE_LAST["at"] > asked_at:
+            print("[STRANGE] reusing drop built while waiting", flush=True)
+            return _STRANGE_LAST["signals"]
+        signals = _generate_strange_signals(limit=limit)
+        _STRANGE_LAST.update(at=time.time(), signals=signals)
+        return signals
+
+
+def _generate_strange_signals(limit=5):
     """Layered sourcing so the radar is never empty:
-    1) real weird/unexplained Reddit posts,
-    2) strange news from Google News (works where Reddit is IP-blocked),
-    3) GPT-generated original case files as a last resort.
+    1) Firecrawl news search, curated + de-duplicated against past drops,
+    2) real weird/unexplained Reddit posts,
+    3) strange news from Google News (works where Reddit is IP-blocked),
+    4) GPT-generated original case files as a last resort.
     Returns up to `limit` signals (hottest first), each with a noir summary."""
-    from platforms import scrape_strange_signals, scrape_strange_signals_google
-    signals = scrape_strange_signals(limit=limit)
+    from platforms import (scrape_strange_signals, scrape_strange_signals_google,
+                           scrape_strange_signals_firecrawl)
+    signals = scrape_strange_signals_firecrawl(limit=limit)
+    if not signals:
+        print("[STRANGE] Firecrawl empty — trying Reddit", flush=True)
+        signals = scrape_strange_signals(limit=limit)
     if not signals:
         print("[STRANGE] Reddit empty — trying Google News", flush=True)
         signals = scrape_strange_signals_google(limit=limit)
@@ -748,7 +773,7 @@ def generate_strange_signals(limit=5):
         numbered.append(f'{i + 1}. [{s["subreddit"]}] {s["title"]} :: {body}')
     prompt = (
         "You are Pugson, a noir detective cataloguing strange signals from the "
-        "internet's weirdest corners. For each Reddit post below, write ONE "
+        "internet's weirdest corners. For each report below, write ONE "
         "intriguing sentence (max 24 words) that captures the mystery in a "
         "slightly ominous detective tone. Do NOT invent facts beyond the "
         "title/body — just frame what's there.\n\n"
@@ -840,16 +865,19 @@ def _write_case_text(signal):
     if signal.get("case_body"):
         return signal
 
-    body = (signal.get("selftext") or "")[:700].replace("\n", " ")
+    # Firecrawl stories carry the full article text; Reddit/Google only a snippet.
+    body = (signal.get("article_text") or signal.get("selftext") or "")
+    body = body[:2500 if signal.get("article_text") else 700].replace("\n", " ")
+    kind = "news article" if signal.get("platform") in ("firecrawl", "google") else "Reddit post"
     prompt = (
         "You are Pugson, a hard-boiled noir detective who writes up strange "
         "cases from the internet's weirdest corners for an outlet called Noize. "
-        "Below is a REAL Reddit post. Rewrite it as YOUR OWN original short case "
+        f"Below is a REAL {kind}. Rewrite it as YOUR OWN original short case "
         "file in an atmospheric noir-detective voice — your framing, your words, "
-        "not a copy. Stay faithful to the actual facts in the post; do NOT invent "
+        "not a copy. Stay faithful to the actual facts in the source; do NOT invent "
         "concrete details (names, dates, numbers) that aren't there. If facts are "
         "thin, lean into the mood and the open questions instead of fabricating.\n\n"
-        f"SUBREDDIT: {signal.get('subreddit','')}\n"
+        f"SOURCE: {signal.get('subreddit','')}\n"
         f"TITLE: {signal.get('title','')}\n"
         f"BODY: {body or '(no body text — work from the title)'}\n\n"
         "Return ONLY JSON (no markdown):\n"

@@ -414,6 +414,314 @@ def scrape_strange_signals_google(limit=12):
     return items
 
 
+# ── STRANGE SIGNALS (FIRECRAWL) ── primary source: real articles + real photos ──
+# Firecrawl's /v2/search returns news results with the true publisher URL and a
+# photo, so no redirect decoding or og:image fetches are needed. Raw results mix
+# in movie reviews, listicles and games, so a cheap gpt-4o-mini pass keeps only
+# genuinely strange, real-world reports. A seen-history file stops repeats.
+#
+# Credit budget (Firecrawl bills 2 credits per search of ≤10 results, 1 per
+# scraped page): 8 searches (+ a month-wide retry for thin ones) + 5 article
+# scrapes ≈ 21–35 credits per daily drop,
+# capped at FIRECRAWL_STRANGE_MAX_RUNS_PER_DAY runs (Rescan included).
+
+FIRECRAWL_API_URL = "https://api.firecrawl.dev/v2"
+FIRECRAWL_STRANGE_MAX_RUNS_PER_DAY = 3
+STRANGE_SEEN_FILE = "strange_seen.json"
+STRANGE_SEEN_DAYS = 45          # a story can't come back for this many days
+STRANGE_QUERIES_PER_RUN = 8
+
+# Query bank → signal type. Each day rotates through a different slice so the
+# drop pulls from different corners of the weird instead of the same searches.
+STRANGE_FC_QUERIES = [
+    ("UFO sighting reported", "UFO"),
+    ("UAP", "UFO"),
+    ("unidentified lights in the sky residents", "UFO"),
+    ("unidentified flying object", "UFO"),
+    ("ghost sighting caught on camera", "Paranormal"),
+    ("poltergeist", "Paranormal"),
+    ("paranormal investigators", "Paranormal"),
+    ("haunted", "Paranormal"),
+    ("cold case new evidence", "Unsolved"),
+    ("mysterious disappearance never found", "Unsolved"),
+    ("remains identified decades later", "Unsolved"),
+    ("unsolved mystery", "Unsolved"),
+    ("mysterious booms residents can't explain", "Strange"),
+    ("scientists baffled discovery", "Strange"),
+    ("strange object washed ashore", "Strange"),
+    ("mysterious structure discovered", "Strange"),
+    ("unexplained phenomenon", "Strange"),
+    ("mysterious signal space", "Strange"),
+    ("cryptid sighting", "Cryptid"),
+    ("bigfoot sighting", "Cryptid"),
+    ("unknown creature spotted", "Cryptid"),
+    ("trail camera strange creature", "Cryptid"),
+    ("bizarre coincidence", "Glitch"),
+    ("time slip", "Glitch"),
+]
+
+
+def _fc_headers():
+    h = {"Content-Type": "application/json"}
+    key = os.getenv("FIRECRAWL_API_KEY")
+    if key:
+        h["Authorization"] = f"Bearer {key}"
+    return h
+
+
+def _strange_title_key(title):
+    return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()[:80]
+
+
+def _load_strange_seen():
+    """{"seen": {key: iso_date}, "runs": {date: count}} — pruned to the window."""
+    try:
+        with open(STRANGE_SEEN_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    seen = data.get("seen") or {}
+    runs = data.get("runs") or {}
+    cutoff = datetime.now().timestamp() - STRANGE_SEEN_DAYS * 86400
+    fresh = {}
+    for k, v in seen.items():
+        try:
+            if datetime.fromisoformat(v).timestamp() >= cutoff:
+                fresh[k] = v
+        except Exception:
+            pass
+    today = datetime.now().date().isoformat()
+    return {"seen": fresh, "runs": {today: runs.get(today, 0)}}
+
+
+def _save_strange_seen(data):
+    try:
+        with open(STRANGE_SEEN_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except Exception as e:
+        print(f"[STRANGE-FC] seen-history save failed: {e}", flush=True)
+
+
+def _todays_strange_queries(run_index=0):
+    """A different slice of the query bank each day — and for each extra run
+    (Rescan) on the same day — wrapping around the bank."""
+    # The bank is grouped by type, so step through it with a stride instead of
+    # taking neighbours — every day's slice then spans all the types.
+    n = len(STRANGE_FC_QUERIES)
+    stride = max(1, n // STRANGE_QUERIES_PER_RUN)
+    start = (datetime.now().date().toordinal() + run_index * 5) % n
+    picks, i = [], 0
+    while len(picks) < STRANGE_QUERIES_PER_RUN and i < n * 2:
+        q = STRANGE_FC_QUERIES[(start + i * stride + i // (n // stride or 1)) % n]
+        if q not in picks:
+            picks.append(q)
+        i += 1
+    return picks
+
+
+def _fc_news_search(query, limit=8, tbs="qdr:w"):
+    """News results for the past week; widens to the past month (one more
+    search, 2 credits) when the week is thin. Seen-history still blocks repeats."""
+    import time
+    for attempt in range(3):                      # back off on rate limits
+        r = requests.post(
+            f"{FIRECRAWL_API_URL}/search",
+            headers=_fc_headers(),
+            json={"query": query, "sources": ["news"], "limit": limit, "tbs": tbs},
+            timeout=45,
+        )
+        if r.status_code != 429:
+            break
+        time.sleep(4 * (attempt + 1))
+    r.raise_for_status()
+    d = r.json()
+    if not d.get("success"):
+        raise RuntimeError(d.get("error") or "search failed")
+    news = (d.get("data") or {}).get("news") or []
+    if len(news) < 3 and tbs == "qdr:w":
+        news += _fc_news_search(query, limit, tbs="qdr:m")
+    return news
+
+
+def _fc_article_text(url, max_chars=3000):
+    """Main text of one article as markdown (1 credit). '' on any failure."""
+    try:
+        r = requests.post(
+            f"{FIRECRAWL_API_URL}/scrape",
+            headers=_fc_headers(),
+            json={"url": url, "formats": ["markdown"], "onlyMainContent": True},
+            timeout=60,
+        )
+        r.raise_for_status()
+        md = ((r.json().get("data") or {}).get("markdown") or "")
+        md = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", md)          # drop images
+        md = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", md)       # links → text
+        return re.sub(r"\s+", " ", md).strip()[:max_chars]
+    except Exception as e:
+        print(f"[STRANGE-FC] article scrape failed ({url[:60]}): {e}", flush=True)
+        return ""
+
+
+# Titles with these words are entertainment coverage, not strange events.
+_STRANGE_BLOCK = re.compile(
+    r"\b(gta|video ?game|gameplay|game|gaming|movie|film|trailer|review|series|"
+    r"season|episode|netflix|hulu|streaming|box office|album|song|horoscope|"
+    r"zodiac|tarot|ranked|best \d+|\d+ best|top \d+|where to watch|"
+    r"how to watch|release date|cast|most notorious|\d+ most|things you|"
+    r"facts about|rape|raped|sexual|sex|molest\w*|abuse\w*|minor|child|children|"
+    r"teen|toddler|infant)\b", re.I)
+
+
+def _same_story(a, b):
+    """True when two headlines are about the same event (heavy word overlap)."""
+    stop = {"the", "a", "an", "of", "in", "on", "at", "to", "and", "has", "have",
+            "that", "this", "is", "was", "for", "with", "by", "from", "its", "it"}
+    wa = {w for w in _strange_title_key(a).split() if w not in stop and len(w) > 2}
+    wb = {w for w in _strange_title_key(b).split() if w not in stop and len(w) > 2}
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / min(len(wa), len(wb)) >= 0.5
+
+
+def _curate_strange(candidates, limit):
+    """gpt-4o-mini picks the most genuinely strange real-world reports and
+    assigns each a type. Falls back to search order if the call fails."""
+    lines = [f'{i}. [{c["type"]}] {c["title"]} :: {c["selftext"][:200]}'
+             for i, c in enumerate(candidates)]
+    prompt = (
+        "You pick stories for 'Strange Signals', a daily feed of the internet's "
+        "weirdest REAL reports: UFO/UAP sightings, paranormal encounters, "
+        "unsolved mysteries and cold cases, cryptids, baffling discoveries and "
+        "unexplained phenomena.\n\n"
+        f"From the candidates below choose up to {limit + 3}, best first. Rules:\n"
+        "- KEEP: specific, recent, real-world events or reports that are "
+        "genuinely strange, eerie or unexplained.\n"
+        "- REJECT: anything about video games, movies, TV, books or music "
+        "(including 'mysteries' hidden inside them), reviews, listicles and "
+        "'best of' roundups, history retrospectives, opinion pieces, ads and "
+        "press releases, horoscopes, anything not actually strange.\n"
+        "- REJECT ordinary crime, violence, abuse or tragedy stories that only "
+        "mention a spooky place or word — and anything involving children or "
+        "sexual crimes. The strangeness must be the story itself.\n"
+        "- NEVER pick two stories about the same event, even from different "
+        "outlets with different headlines. Mix types where possible.\n"
+        "- If few qualify, return fewer.\n\n"
+        "Types: UFO, Paranormal, Unsolved, Cryptid, Glitch, Strange.\n\n"
+        + "\n".join(lines)
+        + '\n\nReturn ONLY JSON: [{"i": <candidate number>, "type": "<Type>"}, ...] '
+          "best first."
+    )
+    try:
+        resp = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}],
+        )
+        picks = _parse_gpt_json(resp.choices[0].message.content)
+        out, used = [], set()
+        valid_types = {"UFO", "Paranormal", "Unsolved", "Cryptid", "Glitch", "Strange"}
+        for p in picks if isinstance(picks, list) else []:
+            i = p.get("i") if isinstance(p, dict) else None
+            if isinstance(i, int) and 0 <= i < len(candidates) and i not in used:
+                used.add(i)
+                c = dict(candidates[i])
+                if any(_same_story(c["title"], o["title"]) for o in out):
+                    continue
+                if p.get("type") in valid_types:
+                    c["type"] = p["type"]
+                out.append(c)
+            if len(out) >= limit:
+                break
+        print(f"[STRANGE-FC] curated {len(out)} of {len(candidates)} candidates", flush=True)
+        return out
+    except Exception as e:
+        print(f"[STRANGE-FC] curation failed, using search order: {e}", flush=True)
+        out = []
+        for c in candidates:
+            if not any(_same_story(c["title"], o["title"]) for o in out):
+                out.append(c)
+        return out[:limit]
+
+
+def _mix_types(items, limit, per_type=2):
+    """Keep curation order but allow at most `per_type` stories of one type;
+    only fill past the cap when there aren't enough other types."""
+    out, counts, overflow = [], {}, []
+    for c in items:
+        t = c.get("type", "Strange")
+        if counts.get(t, 0) < per_type:
+            out.append(c)
+            counts[t] = counts.get(t, 0) + 1
+        else:
+            overflow.append(c)
+    return (out + overflow)[:limit]
+
+
+def scrape_strange_signals_firecrawl(limit=5):
+    """Firecrawl-sourced strange news: rotating searches → no repeats within
+    STRANGE_SEEN_DAYS → GPT curation → full article text for the chosen few.
+    Returns dicts in the same shape as scrape_strange_signals(), or [] if
+    Firecrawl is unavailable / today's run cap is reached."""
+    history = _load_strange_seen()
+    today = datetime.now().date().isoformat()
+    if history["runs"].get(today, 0) >= FIRECRAWL_STRANGE_MAX_RUNS_PER_DAY:
+        print("[STRANGE-FC] daily run cap reached — skipping Firecrawl", flush=True)
+        return []
+    run_index = history["runs"].get(today, 0)
+    history["runs"][today] = run_index + 1
+    _save_strange_seen(history)
+
+    seen = history["seen"]
+    seen_titles = [k for k in seen if "://" not in k]
+    candidates, batch_keys = [], set()
+    for query, sig_type in _todays_strange_queries(run_index):
+        try:
+            results = _fc_news_search(query)
+        except Exception as e:
+            print(f"[STRANGE-FC] search failed ({query}): {e}", flush=True)
+            continue
+        for n in results:
+            url, title = (n.get("url") or "").strip(), (n.get("title") or "").strip()
+            key = _strange_title_key(title)
+            if not url or not key or key in batch_keys or key in seen or url in seen:
+                continue
+            if _STRANGE_BLOCK.search(title):
+                continue
+            if any(_same_story(title, t) for t in seen_titles):
+                continue
+            batch_keys.add(key)
+            domain = re.sub(r"^www\.", "", url.split("/")[2]) if "://" in url else ""
+            candidates.append({
+                "title": title[:160],
+                "subreddit": domain or "News",
+                "type": sig_type,
+                "permalink": url,
+                "selftext": (n.get("snippet") or "")[:400],
+                "image_url": n.get("imageUrl") or "",
+                "published": n.get("date") or "",
+                "platform": "firecrawl",
+            })
+    if not candidates:
+        print("[STRANGE-FC] no new candidates", flush=True)
+        return []
+
+    picked = _mix_types(_curate_strange(candidates, limit + 3), limit)
+    # Full article text gives the case write-up real facts to work from.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        texts = list(ex.map(lambda c: _fc_article_text(c["permalink"]), picked))
+    now = datetime.now().isoformat()
+    for i, (c, text) in enumerate(zip(picked, texts)):
+        c["rank"] = i + 1
+        if text:
+            c["article_text"] = text
+        seen[_strange_title_key(c["title"])] = now
+        seen[c["permalink"]] = now
+    history["seen"] = seen
+    _save_strange_seen(history)
+    print(f"[STRANGE-FC] Got {len(picked)} strange stories", flush=True)
+    return picked
+
+
 # ── PER-QUERY SEARCH ── real cross-platform results for INVESTIGATE ──
 # Each returns the same trend-dict shape the niche-pulse cards consume:
 #   {rank, name, posts, category, url, scraped_at, platform, source:"live"}

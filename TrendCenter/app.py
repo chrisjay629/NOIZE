@@ -117,6 +117,9 @@ _scheduler_started = threading.Event()
 # by the background thread so no visitor ever waits for them to build.
 _PREWARM_TRENDING = "trending_cache.json"
 _PREWARM_STRANGE  = "strange_cache.json"
+# Trending Now refreshes twice a day (every 12h) to keep scraping and
+# Firecrawl/OpenAI usage low. Shared by the prewarm thread and the page loader.
+TRENDING_TTL_SEC  = 12 * 3600
 
 
 def _cache_is_fresh(path, ttl_sec):
@@ -132,9 +135,9 @@ def _cache_is_fresh(path, ttl_sec):
 
 
 def _prewarm_caches():
-    """Regenerate the shared Trending Now (hourly) + Strange Signals (daily)
+    """Regenerate the shared Trending Now (twice daily) + Strange Signals (daily)
     drops in the background when they go stale, so first visitors never wait."""
-    if not _cache_is_fresh(_PREWARM_TRENDING, 3600):
+    if not _cache_is_fresh(_PREWARM_TRENDING, TRENDING_TTL_SEC):
         try:
             cards = fetch_trending_now()
             if cards:
@@ -1084,11 +1087,11 @@ def get_strange_signals(force=False):
 
 
 _TRENDING_CACHE_FILE = "trending_cache.json"
-_TRENDING_TTL_SEC    = 3600  # 1h — ONE shared live feed for all visitors
+_TRENDING_TTL_SEC    = TRENDING_TTL_SEC  # 12h — ONE shared feed for all visitors, refreshed twice a day
 
 
 def _load_trending_cache():
-    """Return the shared Trending Now feed if it's <1h old, else None."""
+    """Return the shared Trending Now feed if it's <12h old, else None."""
     try:
         with open(_TRENDING_CACHE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -1110,8 +1113,9 @@ def _save_trending_cache(cards):
 
 def get_trending_now(force=False):
     """The Trending Now feed (one real story per category) — fetched ONCE per
-    hour and SHARED across all visitors via a server-side cache, so the decode +
-    image work happens once an hour total, not per session. force=True rescans."""
+    12 hours and SHARED across all visitors via a server-side cache, so the
+    decode + image work happens twice a day total, not per session.
+    force=True rescans."""
     if not force:
         # Reuse the session copy only while the shared file is unchanged, so a
         # fresh hourly feed is picked up instantly across all devices.
