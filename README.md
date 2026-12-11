@@ -32,6 +32,7 @@ It's part live-news terminal, part content strategist, part curiosities desk —
 | **📡 Trending Now** | An image-first live feed of real stories across Politics, Tech, AI, Business, Music, Space, Science & Gaming — each card opens the actual article. |
 | **🎬 Content Blueprint Generator** | Turn any trend into a **multi-platform** game plan (TikTok / Shorts / Reels / YouTube / X) with beat-by-beat script, shot list, on-screen text, posting times, tool stack, and a **copy-paste AI Prompt Pack**. |
 | **🛸 Strange Signals / Classified Files** | The internet's weirdest unsolved files (UFOs, cold cases, glitches), declassified fresh daily with AI-written dossiers + generated art. |
+| **📻 The Nightly Broadcast** | A 6–7 minute audio show every evening: Chief Detective Kingston reads the day's five strange files, with sourced facts, dry wit and a verdict on each, over a rain-and-drone sound bed. |
 | **📋 Daily Briefings** | A daily intelligence drop of the top stories, packaged and ready to act on. |
 
 ### The AI Prompt Pack
@@ -86,7 +87,8 @@ Every blueprint ships with copy-paste prompts you drop straight into your AI too
 ## Tech stack
 
 - **Python 3.9+** · **Streamlit** (UI) · **Plotly** (charts)
-- **OpenAI API** — `gpt-4o-mini` (Dossiers, Blueprints, Strange Signals text) + `gpt-image-2` (case-file art)
+- **OpenAI API** — `gpt-4o-mini` (Dossiers, Blueprints, Strange Signals text) + `gpt-image-2` (case-file art) + `gpt-5.4-mini` (Nightly Broadcast script) + `gpt-4o-mini-tts` (Kingston's voice)
+- **ffmpeg** (via `imageio-ffmpeg`) — voice processing and the Nightly Broadcast mix
 - **Google News RSS · YouTube Data API v3 · Reddit · Google Trends** — live data
 - **SQLite** — zero-setup storage + velocity history
 - **requests / ElementTree** — fetching & parsing

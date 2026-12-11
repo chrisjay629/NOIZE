@@ -8,6 +8,7 @@ from openai import OpenAI
 from dotenv import load_dotenv
 from database import get_latest_hashtags, get_hashtag_velocity
 from scraper import scrape_hashtags
+from storage import data_path
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -936,7 +937,7 @@ def _pregen_case_images(signals):
 # regenerated per daily drop). At render time app.py reads the bytes and
 # registers them with Streamlit's media manager, which serves them lazily
 # (browser only fetches on play) with the correct MIME — no page-weight cost.
-VOICE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice_cache")
+VOICE_DIR = data_path("voice_cache")  # persistent (see storage.py)
 # MP3 so Streamlit's /media URL gets a real extension (.mp3) and the correct
 # Content-Type (audio/mpeg) — plays in every browser incl. Safari/iOS. Size is
 # irrelevant since the clip is lazy-loaded (only fetched when the user hits play).
@@ -981,16 +982,50 @@ def _ffmpeg_exe():
         return None
 
 
-def _kingston_master(pcm, words, ffmpeg):
-    """Raw TTS PCM -> finished MP3 in Kingston's voice: one semitone deeper,
-    slowed toward ~150 wpm (never sped up), polished, and loudness-matched to
-    the podcast standard (-16 LUFS, two-pass so quiet pauses stay quiet)."""
-    import subprocess
+def _kingston_chain(pcm, words):
+    """ffmpeg filter chain that turns raw TTS PCM into Kingston's voice: one
+    semitone deeper, slowed toward ~150 wpm (never sped up), resampled to
+    44.1 kHz and polished. No loudness step: callers master the result."""
     secs = len(pcm) / (_TTS_RATE * 2)
     wpm = words / (secs / 60) if secs > 0 else _KINGSTON_WPM
     tempo = min(1.0, max(0.85, _KINGSTON_WPM / wpm))
-    chain = (f"asetrate={round(_TTS_RATE * _KINGSTON_PITCH)},aresample={_TTS_RATE},"
-             f"atempo={tempo / _KINGSTON_PITCH:.5f},aresample=44100,{_KINGSTON_POLISH}")
+    return (f"asetrate={round(_TTS_RATE * _KINGSTON_PITCH)},aresample={_TTS_RATE},"
+            f"atempo={tempo / _KINGSTON_PITCH:.5f},aresample=44100,{_KINGSTON_POLISH}")
+
+
+def _tts_pcm(text):
+    """Kingston's raw take: OpenAI TTS as 24 kHz 16-bit mono PCM."""
+    return client.audio.speech.create(
+        model="gpt-4o-mini-tts", voice=KINGSTON_TTS_VOICE, input=text,
+        instructions=VOICE_INSTRUCTIONS, response_format="pcm",
+    ).read()
+
+
+def kingston_voice_pcm(text, ffmpeg=None):
+    """Speak `text` in Kingston's voice and return raw 44.1 kHz 16-bit mono PCM
+    (processed but not loudness-normalised, so a longer mix can be mastered as
+    a whole). Raises if TTS or ffmpeg fails. Used by the Nightly Broadcast."""
+    import subprocess
+    ffmpeg = ffmpeg or _ffmpeg_exe()
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg unavailable")
+    pcm = _tts_pcm(text)
+    with _FFMPEG_SLOTS:
+        out = subprocess.run(
+            [ffmpeg, "-hide_banner", "-nostats", "-f", "s16le", "-ar", str(_TTS_RATE),
+             "-ac", "1", "-i", "pipe:0", "-af", _kingston_chain(pcm, len(text.split())),
+             "-f", "s16le", "-ar", "44100", "-ac", "1", "pipe:1"],
+            input=pcm, capture_output=True, timeout=240)
+    if out.returncode != 0 or not out.stdout:
+        raise RuntimeError("voice processing failed")
+    return out.stdout
+
+
+def _kingston_master(pcm, words, ffmpeg):
+    """Raw TTS PCM -> finished MP3 in Kingston's voice, loudness-matched to
+    the podcast standard (-16 LUFS, two-pass so quiet pauses stay quiet)."""
+    import subprocess
+    chain = _kingston_chain(pcm, words)
     src = [ffmpeg, "-hide_banner", "-nostats", "-f", "s16le", "-ar", str(_TTS_RATE),
            "-ac", "1", "-i", "pipe:0"]
     target = "loudnorm=I=-16:TP=-1.5:LRA=11"

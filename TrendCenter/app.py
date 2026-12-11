@@ -1,5 +1,6 @@
 import sqlite3
 import threading
+import functools
 import time
 import os
 import random
@@ -14,6 +15,9 @@ from datetime import datetime
 
 from agent import run_agent, generate_blueprint, generate_topic_blueprint, build_dossier, generate_strange_signals, get_case_voice_bytes, VOICE_MIME
 from streamlit import runtime as _st_runtime
+from storage import data_path
+from broadcast import (maybe_build_tonight, drop_is_current, load_episodes,
+                       episode_path, DROP_HOUR)
 from database import get_latest_hashtags, get_hashtag_velocity, init_db, DB_PATH, save_snapshot, cleanup_old_snapshots, get_data_age_minutes
 from scraper import scrape_hashtags
 from platforms import scrape_google, scrape_youtube, scrape_reddit, scrape_gpt, fetch_trending_now
@@ -115,8 +119,8 @@ _scheduler_started = threading.Event()
 
 # Shared content caches (same files/format the app's loaders read). Pre-warmed
 # by the background thread so no visitor ever waits for them to build.
-_PREWARM_TRENDING = "trending_cache.json"
-_PREWARM_STRANGE  = "strange_cache.json"
+_PREWARM_TRENDING = data_path("trending_cache.json")   # persistent (see storage.py)
+_PREWARM_STRANGE  = data_path("strange_cache.json")
 # Trending Now refreshes twice a day (every 12h) to keep scraping and
 # Firecrawl/OpenAI usage low. Shared by the prewarm thread and the page loader.
 TRENDING_TTL_SEC  = 12 * 3600
@@ -134,6 +138,27 @@ def _cache_is_fresh(path, ttl_sec):
         return False
 
 
+def _read_strange_drop():
+    """(generated_at_iso, signals) from the shared case-file drop, or None."""
+    try:
+        with open(_PREWARM_STRANGE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d.get("generated_at", ""), d.get("signals") or []
+    except Exception:
+        return None
+
+
+def _strange_drop_current():
+    """True if the shared drop was built after today's 6 PM Central refresh
+    (or yesterday's, before 6 PM). One drop per evening, shared by everyone,
+    and it's the drop the Nightly Broadcast is made from."""
+    d = _read_strange_drop()
+    return bool(d and d[1] and drop_is_current(d[0]))
+
+
+_load_drop_for_broadcast = _read_strange_drop
+
+
 def _prewarm_caches():
     """Regenerate the shared Trending Now (twice daily) + Strange Signals (daily)
     drops in the background when they go stale, so first visitors never wait."""
@@ -146,7 +171,7 @@ def _prewarm_caches():
                 print(f"[PREWARM] trending now: {len(cards)} cards", flush=True)
         except Exception as e:
             print(f"[PREWARM] trending failed: {e}", flush=True)
-    if not _cache_is_fresh(_PREWARM_STRANGE, 86400):
+    if not _strange_drop_current():   # refreshes daily at 6 PM Central (broadcast.py)
         try:
             signals = generate_strange_signals(limit=5)  # 5 fresh cases / 24h, with art
             if signals:
@@ -180,7 +205,12 @@ def _background_scheduler():
                 print(f"[SCHEDULER] {key} failed: {e}", flush=True)
         # Keep the shared content caches warm so visitors never wait on them.
         _prewarm_caches()
-        time.sleep(1800)
+        # Tonight's Nightly Broadcast, once the evening drop is in.
+        try:
+            maybe_build_tonight(_load_drop_for_broadcast)
+        except Exception as e:
+            print(f"[SCHEDULER] broadcast failed: {e}", flush=True)
+        time.sleep(900)
 
 if not _scheduler_started.is_set():
     _scheduler_started.set()
@@ -860,8 +890,8 @@ SIGNAL_TYPE_EMOJI = {
     "Unsolved": "🔎", "Glitch": "🌀", "Cryptid": "🐾",
 }
 
-_STRANGE_CACHE_FILE = "strange_cache.json"
-_STRANGE_TTL_SEC    = 86400  # 24h — ONE shared daily drop for all visitors
+_STRANGE_CACHE_FILE = _PREWARM_STRANGE
+_STRANGE_TTL_SEC    = 48 * 3600  # longest a stale drop is shown while the new one builds
 
 
 def _tn_esc(s):
@@ -1016,12 +1046,19 @@ def render_trending_now(cards, panel_bg_override=None):
 
 
 def _load_strange_cache():
-    """Return the shared daily strange drop if it's <24h old, else None."""
+    """Return the shared drop if it's current (built after the latest 6 PM
+    Central refresh). A drop that's just gone stale is still shown for up to
+    _STRANGE_TTL_SEC while the background scheduler builds the new one, so
+    visitors around 6 PM don't sit through a rebuild. Else None."""
     try:
         with open(_STRANGE_CACHE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
+        if not data.get("signals"):
+            return None
+        if drop_is_current(data.get("generated_at", "")):
+            return data["signals"]
         ts = datetime.fromisoformat(data.get("generated_at", ""))
-        if data.get("signals") and (datetime.now() - ts).total_seconds() < _STRANGE_TTL_SEC:
+        if (datetime.now() - ts).total_seconds() < _STRANGE_TTL_SEC:
             return data["signals"]
     except Exception:
         pass
@@ -1069,7 +1106,7 @@ def get_strange_signals(force=False):
     return signals
 
 
-_TRENDING_CACHE_FILE = "trending_cache.json"
+_TRENDING_CACHE_FILE = _PREWARM_TRENDING
 _TRENDING_TTL_SEC    = TRENDING_TTL_SEC  # 12h — ONE shared feed for all visitors, refreshed twice a day
 
 
@@ -1337,6 +1374,128 @@ def render_classified_dossier(signals):
         f"{items}"
         f"<a class='cf-viewall' href='#'>View All Files &rarr;</a>"
         f"</div></div>", unsafe_allow_html=True)
+
+
+@functools.lru_cache(maxsize=2)
+def _episode_bytes(path, mtime):
+    """One shared in-memory copy of an episode (keyed by mtime so a rebuilt
+    file is picked up). Streamlit's media manager serves it lazily on play."""
+    with open(path, "rb") as f:
+        return f.read()
+
+
+_VERDICT_COLORS = {"Unexplained": "#a3ff12", "Suspicious": "#ffb020",
+                   "Developing": "#5ab8ff", "Explained": "#9aa59a"}
+
+
+def render_nightly_broadcast(key="home"):
+    """The Nightly Broadcast card: tonight's episode (or a chosen earlier one)
+    with a player, the night's docket and a transcript. Episodes are built in
+    the background by broadcast.py; this only reads them."""
+    import html as _h
+    eps = load_episodes()
+    st.markdown("""
+    <style>
+      .nb-card{ border:1px solid rgba(163,255,18,0.22); border-radius:18px; padding:20px 22px 16px;
+        margin:0 0 12px; background:radial-gradient(120% 140% at 0% 0%, rgba(163,255,18,0.08), transparent 55%),
+        linear-gradient(180deg, rgba(12,16,11,0.92), rgba(7,10,6,0.96));
+        box-shadow:0 16px 50px rgba(0,0,0,0.5); }
+      .nb-head{ display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+      .nb-icon{ width:38px; height:38px; border-radius:10px; display:flex; align-items:center; justify-content:center;
+        background:rgba(163,255,18,0.08); border:1px solid rgba(163,255,18,0.24); font-size:18px; flex-shrink:0; }
+      .nb-ttl{ font-family:'JetBrains Mono',monospace; font-size:14px; font-weight:800; letter-spacing:0.14em;
+        text-transform:uppercase; color:var(--tx1); }
+      .nb-sub{ font-family:'JetBrains Mono',monospace; font-size:9.5px; color:var(--tx4); letter-spacing:0.04em; margin-top:3px; }
+      .nb-onair{ margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:10px; font-weight:800;
+        letter-spacing:0.14em; color:#ff4d4d; white-space:nowrap; }
+      .nb-onair i{ display:inline-block; width:7px; height:7px; border-radius:50%; background:#ff4d4d; margin-right:6px;
+        box-shadow:0 0 8px #ff4d4d; animation:nbpulse 1.6s ease-in-out infinite; }
+      @keyframes nbpulse{ 0%,100%{opacity:1} 50%{opacity:0.25} }
+      .nb-ep{ font-family:'JetBrains Mono',monospace; font-size:9.5px; font-weight:800; letter-spacing:0.12em;
+        text-transform:uppercase; color:var(--lime-t); }
+      .nb-title{ font-family:'JetBrains Mono',monospace; font-size:17px; font-weight:800; color:var(--tx1);
+        text-transform:uppercase; letter-spacing:0.02em; line-height:1.3; margin:4px 0 12px; }
+      .nb-audio{ width:100%; height:40px; margin-bottom:12px; }
+      .nb-docket{ border-top:1px solid rgba(255,255,255,0.07); padding-top:10px; }
+      .nb-dlbl{ font-family:'JetBrains Mono',monospace; font-size:8.5px; font-weight:800; letter-spacing:0.14em;
+        text-transform:uppercase; color:var(--tx4); margin-bottom:6px; }
+      .nb-row{ display:flex; align-items:center; gap:10px; padding:5px 0; font-size:12px; color:var(--tx2); }
+      .nb-n{ font-family:'JetBrains Mono',monospace; font-weight:800; color:var(--lime-t); width:18px; flex-shrink:0; }
+      .nb-h{ flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .nb-v{ font-family:'JetBrains Mono',monospace; font-size:8.5px; font-weight:800; letter-spacing:0.1em;
+        text-transform:uppercase; padding:2px 7px; border-radius:5px; border:1px solid currentColor; flex-shrink:0; }
+      .nb-tx{ margin-top:10px; }
+      .nb-tx summary{ cursor:pointer; font-family:'JetBrains Mono',monospace; font-size:10px; font-weight:800;
+        letter-spacing:0.12em; text-transform:uppercase; color:var(--lime-t); list-style:none; }
+      .nb-tx summary::-webkit-details-marker{ display:none; }
+      .nb-tx p{ font-size:12.5px; line-height:1.65; color:rgba(255,255,255,0.86); margin:10px 0 0; }
+      .nb-empty{ font-size:12.5px; color:var(--tx3); line-height:1.6; }
+      /* Episode picker (the app's only selectbox, so its popup is styled globally) */
+      [class*="st-key-nb_pick"] div[role="group"]{ background:rgba(10,14,9,0.92) !important;
+        border:1px solid rgba(163,255,18,0.30) !important; border-radius:10px !important; }
+      [class*="st-key-nb_pick"] input{ color:var(--lime-t) !important; -webkit-text-fill-color:var(--lime-t);
+        font-family:'JetBrains Mono',monospace !important; font-size:12px !important; letter-spacing:0.03em; }
+      [class*="st-key-nb_pick"] button, [class*="st-key-nb_pick"] svg{ color:var(--lime-t) !important; }
+      [role="listbox"]{ background:#0c110b !important; border:1px solid rgba(163,255,18,0.30) !important;
+        border-radius:10px !important; }
+      [role="listbox"] [role="option"]{ background:transparent !important; color:rgba(255,255,255,0.88) !important;
+        font-family:'JetBrains Mono',monospace !important; font-size:12px !important; }
+      [role="listbox"] [role="option"]:hover, [role="listbox"] [role="option"][data-focused],
+      [role="listbox"] [role="option"][aria-selected="true"]{ background:rgba(163,255,18,0.12) !important;
+        color:var(--lime-t) !important; }
+      @media (max-width:640px){ .nb-card{ padding:16px 14px 12px; } .nb-title{ font-size:15px; } }
+    </style>""", unsafe_allow_html=True)
+
+    head = ("<div class='nb-head'><span class='nb-icon'>📻</span><div>"
+            "<div class='nb-ttl'>The Nightly Broadcast</div>"
+            "<div class='nb-sub'>Tonight's strange files, read by Chief Detective Kingston &middot; "
+            "new episode every evening</div></div>"
+            "<span class='nb-onair'><i></i>ON AIR</span></div>")
+
+    if not eps:
+        st.markdown(
+            f"<div class='nb-card'>{head}<div class='nb-empty'>The first episode is being "
+            f"prepared. A new broadcast airs every evening shortly after {DROP_HOUR - 12} PM "
+            "Central: five strange files, one dry detective, about seven minutes.</div></div>",
+            unsafe_allow_html=True)
+        return
+
+    ep = eps[0]
+    if len(eps) > 1:
+        labels = {e["date"]: (("Latest · " if i == 0 else "")
+                              + datetime.fromisoformat(e["date"]).strftime("%a, %b %-d")
+                              + f" · {e['title']}") for i, e in enumerate(eps)}
+        pick = st.selectbox("Episode", list(labels), format_func=labels.get,
+                            key=f"nb_pick_{key}", label_visibility="collapsed")
+        ep = next((e for e in eps if e["date"] == pick), eps[0])
+
+    url = ""
+    try:
+        path = episode_path(ep)
+        if _st_runtime.exists():
+            data = _episode_bytes(path, os.path.getmtime(path))
+            url = _st_runtime.get_instance().media_file_mgr.add(
+                data, "audio/mpeg", f"nbcast.{key}.{ep['file']}")
+    except Exception as e:
+        print(f"[BROADCAST] player failed: {e}", flush=True)
+
+    d = datetime.fromisoformat(ep["date"])
+    mins, secs = divmod(int(ep.get("duration_sec", 0)), 60)
+    rows = "".join(
+        f"<div class='nb-row'><span class='nb-n'>{c['rank']}</span>"
+        f"<span class='nb-h'>{_h.escape(c['headline'])}</span>"
+        f"<span class='nb-v' style='color:{_VERDICT_COLORS.get(c['verdict'], '#a3ff12')}'>"
+        f"{_h.escape(c['verdict'])}</span></div>" for c in ep.get("cases", []))
+    tx = "".join(f"<p>{_h.escape(t)}</p>" for t in ep.get("transcript", []))
+    player = (f"<audio class='nb-audio' controls preload='none' src='{url}'></audio>" if url
+              else "<div class='nb-empty'>Audio unavailable right now.</div>")
+    st.markdown(
+        f"<div class='nb-card'>{head}"
+        f"<div class='nb-ep'>Episode &middot; {d.strftime('%A, %B')} {d.day} &middot; {mins}:{secs:02d}</div>"
+        f"<div class='nb-title'>{_h.escape(ep['title'])}</div>{player}"
+        f"<div class='nb-docket'><div class='nb-dlbl'>On the docket &middot; Kingston's verdicts</div>{rows}</div>"
+        f"<details class='nb-tx'><summary>&#9656; Read the transcript</summary>{tx}</details>"
+        f"</div>", unsafe_allow_html=True)
 
 
 def render_dossier(dossier):
@@ -2215,6 +2374,7 @@ with main_col:
 
         # ── Strange Signals / Classified Files ───────────────────────
         _strange = get_strange_signals()
+        render_nightly_broadcast(key="home")
         # Unified Classified Files dossier accordion (replaces radar + story panel).
         render_classified_dossier(_strange)
 
@@ -2258,6 +2418,7 @@ with main_col:
                     st.rerun()
         st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
         signals = get_strange_signals()
+        render_nightly_broadcast(key="radar")
         if signals:
             render_classified_dossier(signals)
         else:

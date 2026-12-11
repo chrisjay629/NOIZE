@@ -12,3 +12,4 @@ voice_cache/
 # Python
 __pycache__/
 *.pyc
+broadcasts/

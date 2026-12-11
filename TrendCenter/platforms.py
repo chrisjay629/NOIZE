@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from functools import lru_cache
 from urllib.parse import quote_plus
+from storage import data_path
 
 
 def _gpt_news_link(topic):
@@ -427,7 +428,7 @@ def scrape_strange_signals_google(limit=12):
 
 FIRECRAWL_API_URL = "https://api.firecrawl.dev/v2"
 FIRECRAWL_STRANGE_MAX_RUNS_PER_DAY = 3
-STRANGE_SEEN_FILE = "strange_seen.json"
+STRANGE_SEEN_FILE = data_path("strange_seen.json")  # persistent (see storage.py)
 STRANGE_SEEN_DAYS = 45          # a story can't come back for this many days
 STRANGE_QUERIES_PER_RUN = 8
 
