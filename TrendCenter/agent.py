@@ -932,28 +932,93 @@ def _pregen_case_images(signals):
 
 
 # ── VoiceBeat: noir-narrator audio for each case ──────────────────────────
-# Each case gets a dramatized AAC narration, cached on disk (small, regenerated
-# per daily drop). At render time app.py reads the bytes and registers them with
-# Streamlit's media manager, which serves them lazily (browser only fetches on
-# play) with the correct MIME — so there's no page-weight cost.
+# Each case gets a narration in Kingston's voice, cached on disk (small,
+# regenerated per daily drop). At render time app.py reads the bytes and
+# registers them with Streamlit's media manager, which serves them lazily
+# (browser only fetches on play) with the correct MIME — no page-weight cost.
 VOICE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice_cache")
 # MP3 so Streamlit's /media URL gets a real extension (.mp3) and the correct
 # Content-Type (audio/mpeg) — plays in every browser incl. Safari/iOS. Size is
 # irrelevant since the clip is lazy-loaded (only fetched when the user hits play).
 VOICE_MIME = "audio/mpeg"
+
+# Kingston's narrator voice ("N4"): OpenAI's fable voice with this direction,
+# then lowered one semitone, paced to ~150 words/min and studio-polished.
+KINGSTON_TTS_VOICE = "fable"
 VOICE_INSTRUCTIONS = (
-    "Read like a gravelly, ominous late-night noir radio narrator delivering a "
-    "classified case file. Slow, deliberate and cinematic, with dramatic weight, "
-    "quiet menace and the occasional knowing pause. Never rushed."
+    "Voice: warm, low and resonant, close to the microphone, speaking to one listener late at night. "
+    "Combine three qualities: the intimacy of a porch storyteller, the grave restraint of an archivist "
+    "reading a sealed file, and the cool, cerebral calm of a scientist describing the impossible. "
+    "The scarier the detail, the quieter and slower you get. "
+    "Wit: dry and affectionate, deadpan, with a beat of silence before each punchline and a faint "
+    "smile in the voice. Crisp consonants, soft s sounds. Never theatrical, never rushed. "
+    "Pause at the ellipses."
 )
+_TTS_RATE = 24000             # OpenAI TTS raw PCM: 24 kHz, 16-bit, mono
+_KINGSTON_PITCH = 2 ** (-1 / 12)   # one semitone deeper
+_KINGSTON_WPM = 150           # target storytelling pace
+# Lower muddy/boxy tone, add bass warmth, soften harshness and "s" sounds,
+# gentle compression. Dry on purpose: no echo, so he sounds close.
+_KINGSTON_POLISH = (
+    "highpass=f=70,equalizer=f=300:t=q:w=1:g=-3,lowshelf=f=120:g=3,"
+    "equalizer=f=2800:t=q:w=1.2:g=-1.5,deesser=i=0.5,"
+    "acompressor=threshold=-22dB:ratio=2.5:attack=10:release=150,volume=2.0"
+)
+_FFMPEG_SLOTS = _threading.Semaphore(2)  # cap parallel ffmpeg runs (memory)
+
+
+def _ffmpeg_exe():
+    """System ffmpeg if installed, else the static build bundled by the
+    imageio-ffmpeg package (what Railway uses). None if neither is available."""
+    import shutil
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def _kingston_master(pcm, words, ffmpeg):
+    """Raw TTS PCM -> finished MP3 in Kingston's voice: one semitone deeper,
+    slowed toward ~150 wpm (never sped up), polished, and loudness-matched to
+    the podcast standard (-16 LUFS, two-pass so quiet pauses stay quiet)."""
+    import subprocess
+    secs = len(pcm) / (_TTS_RATE * 2)
+    wpm = words / (secs / 60) if secs > 0 else _KINGSTON_WPM
+    tempo = min(1.0, max(0.85, _KINGSTON_WPM / wpm))
+    chain = (f"asetrate={round(_TTS_RATE * _KINGSTON_PITCH)},aresample={_TTS_RATE},"
+             f"atempo={tempo / _KINGSTON_PITCH:.5f},aresample=44100,{_KINGSTON_POLISH}")
+    src = [ffmpeg, "-hide_banner", "-nostats", "-f", "s16le", "-ar", str(_TTS_RATE),
+           "-ac", "1", "-i", "pipe:0"]
+    target = "loudnorm=I=-16:TP=-1.5:LRA=11"
+    with _FFMPEG_SLOTS:
+        probe = subprocess.run(src + ["-af", f"{chain},{target}:print_format=json", "-f", "null", "-"],
+                               input=pcm, capture_output=True, timeout=180)
+        m = re.search(rb"\{[^{}]*\"input_i\"[^{}]*\}", probe.stderr)
+        if probe.returncode != 0 or not m:
+            raise RuntimeError("loudness measurement failed")
+        ln = json.loads(m.group(0))
+        final = (f"{chain},{target}:measured_I={ln['input_i']}:measured_TP={ln['input_tp']}:"
+                 f"measured_LRA={ln['input_lra']}:measured_thresh={ln['input_thresh']}:"
+                 f"offset={ln['target_offset']}:linear=true,aresample=44100")
+        out = subprocess.run(src + ["-af", final, "-c:a", "libmp3lame", "-b:a", "128k",
+                                    "-f", "mp3", "pipe:1"],
+                             input=pcm, capture_output=True, timeout=180)
+    if out.returncode != 0 or not out.stdout:
+        raise RuntimeError("mp3 encode failed")
+    return out.stdout
 
 
 def _voice_filename(signal):
     """Stable file name from the case's headline/title (so the cache + the file
-    on disk always line up within a daily drop)."""
+    on disk always line up within a daily drop). The "vk_" prefix marks
+    Kingston-voice files, so older narrations in another voice get replaced."""
     import hashlib
     key = (signal.get("case_headline") or signal.get("title") or "case").encode("utf-8")
-    return f"vb_{hashlib.md5(key).hexdigest()[:12]}.mp3"
+    return f"vk_{hashlib.md5(key).hexdigest()[:12]}.mp3"
 
 
 def _voice_script(signal):
@@ -986,27 +1051,38 @@ def get_case_voice_bytes(signal):
 
 
 def _generate_case_voice(signal):
-    """Generate the noir narration audio for one case and set signal['voice_file'].
-    Idempotent; safe to skip on failure (the player just won't show)."""
+    """Generate Kingston's narration for one case and set signal['voice_file'].
+    Idempotent; safe to skip on failure (the player just won't show). If ffmpeg
+    is unavailable or the polish step fails, falls back to the plain fable take."""
     fname = _voice_filename(signal)
-    if signal.get("voice_file") and os.path.exists(os.path.join(VOICE_DIR, fname)):
+    if signal.get("voice_file") == fname and os.path.exists(os.path.join(VOICE_DIR, fname)):
         return signal
-    text = _voice_script(signal)
+    text = _voice_script(signal)[:3500]  # safety cap
     if not text:
         return signal
+
+    def _tts(fmt):
+        return client.audio.speech.create(
+            model="gpt-4o-mini-tts", voice=KINGSTON_TTS_VOICE, input=text,
+            instructions=VOICE_INSTRUCTIONS, response_format=fmt,
+        ).read()
+
     try:
         os.makedirs(VOICE_DIR, exist_ok=True)
-        resp = client.audio.speech.create(
-            model="gpt-4o-mini-tts",
-            voice="onyx",
-            input=text[:3500],  # safety cap
-            instructions=VOICE_INSTRUCTIONS,
-            response_format="mp3",
-        )
+        audio, how = None, "plain"
+        ffmpeg = _ffmpeg_exe()
+        if ffmpeg:
+            try:
+                audio = _kingston_master(_tts("pcm"), len(text.split()), ffmpeg)
+                how = "mastered"
+            except Exception as e:
+                print(f"[STRANGE] voice polish failed, using plain take: {e}", flush=True)
+        if audio is None:
+            audio = _tts("mp3")
         with open(os.path.join(VOICE_DIR, fname), "wb") as f:
-            f.write(resp.read())
+            f.write(audio)
         signal["voice_file"] = fname
-        print(f"[STRANGE] VoiceBeat narration ready: {fname}", flush=True)
+        print(f"[STRANGE] VoiceBeat narration ready ({how}): {fname}", flush=True)
     except Exception as e:
         print(f"[STRANGE] voice gen failed: {e}", flush=True)
     return signal
