@@ -549,7 +549,7 @@ def _synthesize_dossier_sections(niche, raw):
     if not lines:
         return []
     prompt = (
-        f'You are Pugson, an investigator briefing a content creator on "{niche}". '
+        f'You are Kingston, an investigator briefing a content creator on "{niche}". '
         "Below are REAL items pulled live from each platform, each with a number.\n\n"
         + "\n".join(lines)
         + "\n\nGroup them into per-platform sections. For each platform that has items, "
@@ -679,7 +679,7 @@ def _gpt_strange_signals_fallback(limit=5):
     print("[STRANGE] Using GPT fallback to generate signals", flush=True)
     types = ["UFO", "Paranormal", "Strange", "Unsolved", "Cryptid", "Glitch"]
     prompt = (
-        "You are Pugson, a noir detective who catalogues strange, unexplained "
+        "You are Kingston, a noir detective who catalogues strange, unexplained "
         f"signals from the internet's weirdest corners. Invent {limit} ORIGINAL, "
         "fictional-but-plausible strange reports (UFO sightings, hauntings, "
         "cryptids, unsolved mysteries, reality glitches). Each should feel like "
@@ -772,7 +772,7 @@ def _generate_strange_signals(limit=5):
         body = s.get("selftext", "")[:300].replace("\n", " ")
         numbered.append(f'{i + 1}. [{s["subreddit"]}] {s["title"]} :: {body}')
     prompt = (
-        "You are Pugson, a noir detective cataloguing strange signals from the "
+        "You are Kingston, a noir detective cataloguing strange signals from the "
         "internet's weirdest corners. For each report below, write ONE "
         "intriguing sentence (max 24 words) that captures the mystery in a "
         "slightly ominous detective tone. Do NOT invent facts beyond the "
@@ -859,7 +859,7 @@ def _compress_image_b64(b64_png, max_w=640, quality=62):
 
 
 def _write_case_text(signal):
-    """Pugson's noir write-up — TEXT ONLY (fast GPT, no image). Sets
+    """Kingston's noir write-up — TEXT ONLY (fast GPT, no image). Sets
     'case_headline' + 'case_body'. Pre-generated at scan time so opening a
     story is instant. Idempotent."""
     if signal.get("case_body"):
@@ -870,7 +870,7 @@ def _write_case_text(signal):
     body = body[:2500 if signal.get("article_text") else 700].replace("\n", " ")
     kind = "news article" if signal.get("platform") in ("firecrawl", "google") else "Reddit post"
     prompt = (
-        "You are Pugson, a hard-boiled noir detective who writes up strange "
+        "You are Kingston, a hard-boiled noir detective who writes up strange "
         "cases from the internet's weirdest corners for an outlet called Noize. "
         f"Below is a REAL {kind}. Rewrite it as YOUR OWN original short case "
         "file in an atmospheric noir-detective voice — your framing, your words, "
@@ -957,7 +957,7 @@ def _voice_filename(signal):
 
 
 def _voice_script(signal):
-    """The narration text: a short case-file intro, then Pugson's write-up read
+    """The narration text: a short case-file intro, then Kingston's write-up read
     aloud — i.e. the article itself, voiced."""
     rank = signal.get("rank")
     headline = (signal.get("case_headline") or signal.get("title") or "").strip().rstrip(".")

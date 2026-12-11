@@ -102,7 +102,7 @@ NOIZE already gathers faster, deeper trend data than any journalist can manually
 ### Core Concept
 **"The Daily Signal" — by NOIZE**
 - Auto-generated every morning from all sources (Exa, Jina, Google News, Reddit, X, YouTube)
-- Written in NOIZE's noir/Chief Detective Pugson voice — sharp and punchy, not dry news copy
+- Written in NOIZE's noir/Chief Detective Kingston voice — sharp and punchy, not dry news copy
 - Each story compressed to 3–4 sentences max
 - Every story includes a **Creator Angle** — why this matters for your content, what to do with it
 - Trend velocity embedded in each item: *"Moving 4x faster than normal. Window: 18 hrs."*
@@ -130,7 +130,7 @@ The column looks like a 1940s newspaper. The contrast is the brand: cutting-edge
 - **Multi-column layout:** Stories flow in actual newspaper columns (2–3 col grid), not modern cards
 - **Typography:** Playfair Display or similar classic serif. Headlines in ALL CAPS condensed. Body copy tight and dense like newsprint
 - **Datelines:** *"NEW YORK, THURSDAY — Sources confirm the fitness accountability trend is moving at 4x velocity..."*
-- **Byline:** Every piece credited to *"Chief Detective Pugson, NOIZE Intelligence Bureau"*
+- **Byline:** Every piece credited to *"Chief Detective Kingston, NOIZE Intelligence Bureau"*
 - **Pull quotes** styled as classic newspaper breakouts with ruled lines
 - **"BREAKING" stamp** in red — the only color on the page
 - **Trend velocity as a barometer** — old mechanical gauge graphic, not a modern chart

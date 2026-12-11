@@ -192,7 +192,7 @@ if not _scheduler_started.is_set():
 # holding its own base64 strings. See assets.py for why this matters.
 from assets import image_url, media_url, once as _asset_once
 
-PUGSON_URL      = image_url("static/pugson.png",        max_width=220,  quality=90)
+KINGSTON_URL    = image_url("static/kingston.png",      max_width=220,  quality=90)
 BG_DAY_CITY_URL = image_url("static/bg_day_city.png",   max_width=1600, quality=70)
 NEWSPAPER_URL   = image_url("static/newspaper_bg.png",  max_width=1200, quality=65)
 STRANGE_BG_URL  = image_url("static/getme.png",         max_width=1200, quality=82)
@@ -1287,7 +1287,7 @@ def render_classified_dossier(signals):
         vurl = _voice_url(s, i)
         voice_html = (
             "<div class='cf-voice'>"
-            "<span class='cf-voice-lbl'>&#9654; VoiceBeat &middot; Pugson reads the file</span>"
+            "<span class='cf-voice-lbl'>&#9654; VoiceBeat &middot; Kingston reads the file</span>"
             f"<audio class='cf-audio' controls preload='none' src='{vurl}'></audio>"
             "</div>"
         ) if vurl else ""
@@ -1655,12 +1655,12 @@ with st.container(key="noizeticker"):
     )
 
 with st.container(key="noizetopnav"):
-    pugson_src = PUGSON_URL
+    kingston_src = KINGSTON_URL
     _sb_lime   = "#2a5200" if theme == "day" else "#A3FF12"
     _sb_img_bd = "rgba(42,82,0,0.35)" if theme == "day" else "rgba(163,255,18,0.30)"
     _sb_glow   = "none" if theme == "day" else f"0 0 6px {_sb_lime}"
-    img_tag    = (f'<img src="{pugson_src}" style="width:40px;height:40px;border-radius:50%;border:2px solid {_sb_img_bd};object-fit:cover">'
-                  if pugson_src else
+    img_tag    = (f'<img src="{kingston_src}" style="width:40px;height:40px;border-radius:50%;border:2px solid {_sb_img_bd};object-fit:cover">'
+                  if kingston_src else
                   f'<div style="width:40px;height:40px;border-radius:50%;background:var(--surface);border:2px solid {_sb_img_bd};display:flex;align-items:center;justify-content:center;font-size:20px">🐾</div>')
 
     # avatar | nav buttons | ops-console status readout (right)
@@ -2230,7 +2230,7 @@ with main_col:
                     f'<div style="flex:1;background:rgba(8,12,7,0.72);padding:28px 32px;display:flex;flex-direction:column;justify-content:center">'
                     f'<div style="font-size:32px;color:var(--amber);line-height:0.7;margin-bottom:12px;font-family:Georgia,serif;opacity:0.8">"</div>'
                     f'<div style="font-size:14px;color:rgba(255,255,255,0.92);line-height:1.75;font-style:italic">In a world of infinite noise,<br>we find the signal that shapes tomorrow.</div>'
-                    f'<div style="font-size:10px;color:rgba(255,255,255,0.70);margin-top:10px;letter-spacing:0.04em">— Chief Detective Pugson</div>'
+                    f'<div style="font-size:10px;color:rgba(255,255,255,0.70);margin-top:10px;letter-spacing:0.04em">— Chief Detective Kingston</div>'
                     f'</div>'
                     f'<div style="width:42%;background-image:url(\'{np_src}\');background-size:cover;background-position:center 30%"></div>'
                     f'</div>',
@@ -2432,7 +2432,7 @@ with main_col:
             f"<div style='{_panel};text-align:center'>"
             "<div style='font-size:14px;color:rgba(255,255,255,0.85);line-height:1.7'>"
             "Made for <b style='color:#fff'>content creators</b> first — plus marketers, founders, and the incurably curious.</div>"
-            "<div style='font-size:13px;color:var(--lime-t);margin-top:10px;font-family:JetBrains Mono,monospace'>Welcome to the case. — Chief Detective Pugson</div></div>",
+            "<div style='font-size:13px;color:var(--lime-t);margin-top:10px;font-family:JetBrains Mono,monospace'>Welcome to the case. — Chief Detective Kingston</div></div>",
             unsafe_allow_html=True,
         )
 
@@ -2481,7 +2481,7 @@ with main_col:
             "color:var(--lime-t);text-transform:uppercase;margin-bottom:14px\">▸ Pro tips from the chief</div>"
             f"{_tiprows}"
             "<div style='font-size:13px;color:var(--lime-t);margin-top:12px;font-family:JetBrains Mono,monospace'>"
-            "Now get out there and find the signal. — Pugson</div></div>"
+            "Now get out there and find the signal. — Kingston</div></div>"
             # Why creators love it
             f"<div style='{_panel};background-image:linear-gradient(135deg,rgba(163,255,18,0.10),rgba(8,12,7,0.62));border-color:rgba(163,255,18,0.30);text-align:center'>"
             "<div style=\"font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:800;letter-spacing:0.18em;"
@@ -2514,7 +2514,7 @@ with main_col:
 
     # ── DEBRIEF ──────────────────────────────────────────────────
     elif active_nav == "DEBRIEF":
-        st.markdown("<div style='font-size:9px;font-weight:700;color:var(--tx4);letter-spacing:0.12em;text-transform:uppercase;margin-bottom:10px'>Debrief with Pugson</div>", unsafe_allow_html=True)
+        st.markdown("<div style='font-size:9px;font-weight:700;color:var(--tx4);letter-spacing:0.12em;text-transform:uppercase;margin-bottom:10px'>Debrief with Kingston</div>", unsafe_allow_html=True)
         for msg in st.session_state.chat_history:
             with st.chat_message(msg["role"]): st.markdown(msg["content"])
         user_msg = st.chat_input("Ask about trends, your niche, content ideas...")
@@ -2527,7 +2527,7 @@ with main_col:
                     resp = _msg
                     st.markdown(resp)
                 else:
-                    with st.spinner("Pugson is on it..."):
+                    with st.spinner("Kingston is on it..."):
                         resp = run_agent(user_msg)
                     st.markdown(resp)
             st.session_state.chat_history.append({"role":"assistant","content":resp})

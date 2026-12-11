@@ -6,7 +6,7 @@ Built for content creators: pick a trend and instantly get the angle, the script
 
 **Live app:** https://noize-production.up.railway.app
 
-> Themed as a noir detective dashboard (your AI partner, *Chief Detective Pugson*), Noize reads the static of the internet so you only see the signal.
+> Themed as a noir detective dashboard (your AI partner, *Chief Detective Kingston*), Noize reads the static of the internet so you only see the signal.
 
 ---
 

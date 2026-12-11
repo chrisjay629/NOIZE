@@ -122,7 +122,7 @@ NOIZE is already gathering trend data faster than any journalist can do manually
 
 **The concept:**
 - Auto-generated every morning from all data sources
-- Written in NOIZE's existing noir voice ("Chief Detective Pugson, NOIZE Intelligence Bureau")
+- Written in NOIZE's existing noir voice ("Chief Detective Kingston, NOIZE Intelligence Bureau")
 - Each story compressed to 3–4 sentences
 - Every story includes a Creator Angle — what to DO with this story, not just what happened
 - Trend velocity embedded: "Moving 4x faster than normal. Window: 18 hours."
@@ -132,7 +132,7 @@ NOIZE is already gathering trend data faster than any journalist can do manually
 No news publication writes for content creators specifically. They report what happened. NOIZE tells creators what to do with it, how fast they need to move, and what angle to take. That's an entirely different product from the same information.
 
 **The Design:**
-Old-school 1940s broadsheet newspaper aesthetic. Aged cream paper texture, multi-column layout, Playfair Display serif typography, dense newsprint-style body copy. Trend velocity shown as a mechanical barometer gauge. "BREAKING" stamp in red — the only color on the page. Bylined by "Chief Detective Pugson, NOIZE Intelligence Bureau."
+Old-school 1940s broadsheet newspaper aesthetic. Aged cream paper texture, multi-column layout, Playfair Display serif typography, dense newsprint-style body copy. Trend velocity shown as a mechanical barometer gauge. "BREAKING" stamp in red — the only color on the page. Bylined by "Chief Detective Kingston, NOIZE Intelligence Bureau."
 
 The contrast between cutting-edge AI trend intelligence and a 1940s newspaper design IS the brand moment. It's instantly recognizable, highly shareable, and nothing else looks like it.
 
@@ -194,7 +194,7 @@ Track the average hours between NOIZE first flagging a trend and it appearing in
 
 | What Stays | What Gets Upgraded |
 |---|---|
-| The noir detective brand and Pugson voice | Dossier becomes real-sourced, not hallucinated |
+| The noir detective brand and Kingston voice | Dossier becomes real-sourced, not hallucinated |
 | Streamlit / Python stack | Exa replaces/supplements Google News RSS |
 | SQLite for velocity tracking | X data added via Exa (no API cost) |
 | Railway deployment | TikTok attempted via Firecrawl |
