@@ -221,6 +221,7 @@ if not _scheduler_started.is_set():
 # short /media/ URLs, so visitors share one copy instead of each session
 # holding its own base64 strings. See assets.py for why this matters.
 from assets import image_url, media_url, once as _asset_once
+import kingston_reader
 
 KINGSTON_URL    = image_url("static/kingston.png",      max_width=220,  quality=90)
 BG_DAY_CITY_URL = image_url("static/bg_day_city.png",   max_width=1600, quality=70)
@@ -1268,8 +1269,11 @@ def render_classified_dossier(signals):
       .cf-voice-lbl{ font-family:'JetBrains Mono',monospace; font-size:9px; font-weight:800;
         letter-spacing:0.13em; text-transform:uppercase; color:var(--lime-t); white-space:nowrap; flex-shrink:0; }
       .cf-audio{ flex:1; min-width:0; height:34px; }
-      @media (max-width:640px){ .cf-voice{ flex-direction:column; align-items:stretch; gap:7px; }
-        .cf-audio{ flex:none; width:100%; height:40px; } }
+      .cf-voice .kread{ margin:-4px 0; }
+      @media (max-width:640px){ .cf-voice{ display:grid; grid-template-columns:auto 1fr;
+          grid-template-areas:"k lbl" "k audio"; column-gap:10px; row-gap:6px; --kr:54px; }
+        .cf-voice .kread{ grid-area:k; } .cf-voice-lbl{ grid-area:lbl; white-space:normal; }
+        .cf-audio{ grid-area:audio; flex:none; width:100%; height:40px; } }
       .cf-p{ font-size:13px; color:var(--tx2); line-height:1.75; margin:0 0 10px; }
       .cf-source{ display:inline-block; font-family:'JetBrains Mono',monospace; font-size:11px;
         font-weight:700; color:var(--c); text-decoration:none; letter-spacing:0.04em; margin-top:2px; }
@@ -1323,7 +1327,8 @@ def render_classified_dossier(signals):
         body  = "".join(f"<p class='cf-p'>{p}</p>" for p in (s.get("case_body") or [prev]))
         vurl = _voice_url(s, i)
         voice_html = (
-            "<div class='cf-voice'>"
+            "<div class='cf-voice kr-host'>"
+            "<div class='kread' role='img' aria-label='Chief Detective Kingston reading the file'></div>"
             "<span class='cf-voice-lbl'>&#9654; VoiceBeat &middot; Kingston reads the file</span>"
             f"<audio class='cf-audio' controls preload='none' src='{vurl}'></audio>"
             "</div>"
@@ -1388,6 +1393,18 @@ _VERDICT_COLORS = {"Unexplained": "#a3ff12", "Suspicious": "#ffb020",
                    "Developing": "#5ab8ff", "Explained": "#9aa59a"}
 
 
+def render_kingston_reader():
+    """Kingston reads along: the sprite, its CSS and the small script that plays
+    it while the narration beside it plays (see kingston_reader.py). Call once
+    per page, before the Nightly Broadcast and Classified Files."""
+    sprite = _asset_once("kingston_read", lambda: open(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "kingston_read.webp"), "rb").read())
+    with st.container(key="kr_assets"):
+        st.markdown(kingston_reader.css(media_url(sprite, "image/webp", "kingston_read")),
+                    unsafe_allow_html=True)
+        components.html(kingston_reader.INSTALL_HTML, height=0)
+
+
 def render_nightly_broadcast(key="home"):
     """The Nightly Broadcast card: tonight's episode (or a chosen earlier one)
     with a player, the night's docket and a transcript. Episodes are built in
@@ -1416,6 +1433,11 @@ def render_nightly_broadcast(key="home"):
       .nb-title{ font-family:'JetBrains Mono',monospace; font-size:17px; font-weight:800; color:var(--tx1);
         text-transform:uppercase; letter-spacing:0.02em; line-height:1.3; margin:4px 0 12px; }
       .nb-audio{ width:100%; height:40px; margin-bottom:12px; }
+      .nb-stage{ display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:16px; align-items:center;
+        grid-template-areas:"k ep" "k title" "k player"; --kr:100px; }
+      .nb-stage .kread{ grid-area:k; align-self:start; margin-top:-4px; }
+      .nb-stage .nb-ep{ grid-area:ep; } .nb-stage .nb-title{ grid-area:title; }
+      .nb-stage .nb-audio, .nb-stage .nb-empty{ grid-area:player; }
       .nb-docket{ border-top:1px solid rgba(255,255,255,0.07); padding-top:10px; }
       .nb-dlbl{ font-family:'JetBrains Mono',monospace; font-size:8.5px; font-weight:800; letter-spacing:0.14em;
         text-transform:uppercase; color:var(--tx4); margin-bottom:6px; }
@@ -1443,7 +1465,9 @@ def render_nightly_broadcast(key="home"):
       [role="listbox"] [role="option"]:hover, [role="listbox"] [role="option"][data-focused],
       [role="listbox"] [role="option"][aria-selected="true"]{ background:rgba(163,255,18,0.12) !important;
         color:var(--lime-t) !important; }
-      @media (max-width:640px){ .nb-card{ padding:16px 14px 12px; } .nb-title{ font-size:15px; } }
+      @media (max-width:640px){ .nb-card{ padding:16px 14px 12px; } .nb-title{ font-size:15px; }
+        .nb-stage{ grid-template-areas:"k ep" "k title" "player player"; --kr:78px; column-gap:12px; }
+        .nb-stage .kread{ align-self:center; margin:0 0 8px; } }
     </style>""", unsafe_allow_html=True)
 
     head = ("<div class='nb-head'><span class='nb-icon'>📻</span><div>"
@@ -1490,9 +1514,10 @@ def render_nightly_broadcast(key="home"):
     player = (f"<audio class='nb-audio' controls preload='none' src='{url}'></audio>" if url
               else "<div class='nb-empty'>Audio unavailable right now.</div>")
     st.markdown(
-        f"<div class='nb-card'>{head}"
+        f"<div class='nb-card kr-host'>{head}<div class='nb-stage'>"
+        "<div class='kread' role='img' aria-label='Chief Detective Kingston reading the broadcast'></div>"
         f"<div class='nb-ep'>Episode &middot; {d.strftime('%A, %B')} {d.day} &middot; {mins}:{secs:02d}</div>"
-        f"<div class='nb-title'>{_h.escape(ep['title'])}</div>{player}"
+        f"<div class='nb-title'>{_h.escape(ep['title'])}</div>{player}</div>"
         f"<div class='nb-docket'><div class='nb-dlbl'>On the docket &middot; Kingston's verdicts</div>{rows}</div>"
         f"<details class='nb-tx'><summary>&#9656; Read the transcript</summary>{tx}</details>"
         f"</div>", unsafe_allow_html=True)
@@ -2374,6 +2399,7 @@ with main_col:
 
         # ── Strange Signals / Classified Files ───────────────────────
         _strange = get_strange_signals()
+        render_kingston_reader()
         render_nightly_broadcast(key="home")
         # Unified Classified Files dossier accordion (replaces radar + story panel).
         render_classified_dossier(_strange)
@@ -2418,6 +2444,7 @@ with main_col:
                     st.rerun()
         st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
         signals = get_strange_signals()
+        render_kingston_reader()
         render_nightly_broadcast(key="radar")
         if signals:
             render_classified_dossier(signals)
