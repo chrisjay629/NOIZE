@@ -32,6 +32,13 @@ ICON_LINKS = f"""    {ICON_MARKER}
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
 """
 
+# Google Search Console ownership check (public by design; Google reads it
+# from the page to confirm the site belongs to the Search Console account).
+GOOGLE_MARKER = "<!-- noize-google-verify -->"
+GOOGLE_VERIFY = f"""    {GOOGLE_MARKER}
+    <meta name="google-site-verification" content="YyjL1udB2lGvkvIAryFQbkpnwQ2GeGhrJu6CFwnIhl4" />
+"""
+
 _done = False
 
 META_BLOCK = f"""    {MARKER}
@@ -100,12 +107,13 @@ def patch():
             html = html.replace("<title>Streamlit</title>", f"<title>{TITLE}</title>")
             # Inject the share-card meta block right before </head>.
             html = html.replace("</head>", META_BLOCK + "  </head>", 1)
-        if ICON_MARKER not in html:
-            html = html.replace("</head>", ICON_LINKS + "  </head>", 1)
+        for marker, block in ((ICON_MARKER, ICON_LINKS), (GOOGLE_MARKER, GOOGLE_VERIFY)):
+            if marker not in html:
+                html = html.replace("</head>", block + "  </head>", 1)
         if html != before:
             with open(index_path, "w", encoding="utf-8") as f:
                 f.write(html)
-            print("[OG] share-card tags and icon links injected into index.html", flush=True)
+            print("[OG] share-card, icon and Google verification tags injected into index.html", flush=True)
         _done = True
     except Exception as e:
         print(f"[OG] patch failed (non-fatal): {e}", flush=True)
