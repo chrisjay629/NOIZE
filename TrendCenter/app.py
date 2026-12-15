@@ -291,7 +291,7 @@ OLD_CITY_MAP_URL = media_url(_asset_once("old_city_map_svg", lambda: _build_old_
 # ── Page config ───────────────────────────────────────────────────
 st.set_page_config(
     page_title="Noize — Signal in the noise",
-    page_icon="🟢",
+    page_icon=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "favicon.png"),
     layout="wide",
     initial_sidebar_state="collapsed",
 )
